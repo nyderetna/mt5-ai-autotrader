@@ -1,0 +1,11 @@
+{
+  "name": "mt5-ai-autotrader",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start:bun": "bun run bun-server/index.ts",
+    "start:ai": "uvicorn python.ai_service.main:app --reload --port 8000",
+    "start:mt5": "uvicorn python.mt5_bridge.main:app --reload --port 8001",
+    "start:all": "echo \"Start services manually: Bun server + AI + MT5 bridge\""
+  }
+}

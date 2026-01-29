@@ -1,0 +1,122 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>mt5-ai-autotrader — Executed Trades</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; margin: 18px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { padding: 8px 6px; border: 1px solid #ddd; text-align: left; font-size: 13px; }
+    th { background: #f4f4f4; }
+    .small { font-size: 12px; color: #666; }
+    .status { margin-bottom: 8px; }
+    #events { max-height: 220px; overflow: auto; background:#fff; border:1px solid #eee; padding:8px; }
+  </style>
+</head>
+<body>
+  <h2>Executed Trades — mt5-ai-autotrader</h2>
+  <div class="status">
+    <span id="srv">Connecting...</span> · <span class="small">SSE /events · History /executions</span>
+  </div>
+
+  <div>
+    <button id="refresh">Refresh history</button>
+    <button id="clear">Clear table</button>
+  </div>
+
+  <table id="tbl">
+    <thead>
+      <tr>
+        <th>Time</th><th>Symbol</th><th>Direction</th><th>Size</th><th>Price</th><th>PnL est</th><th>Outcome</th><th>Analysis</th><th>Result</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <h3>Raw events</h3>
+  <div id="events" class="small"></div>
+
+  <script>
+    const svc = {
+      executions: '/executions',
+      events: '/events'
+    };
+
+    const tblBody = document.querySelector('#tbl tbody');
+    const evtDiv = document.getElementById('events');
+    const srvSpan = document.getElementById('srv');
+
+    function addRow(item, toTop = true) {
+      const tr = document.createElement('tr');
+      const d = new Date(item.ts || Date.now());
+      const time = d.toLocaleString();
+      const cmd = item.exec?.cmd ?? item.cmd ?? {};
+      const res = item.exec?.result ?? item.result ?? item.exec ?? {};
+      const pnl = (item.exec && (item.exec.pnl_est ?? item.exec.pnl_est)) ?? null;
+      const outcome = item.exec?.outcome ?? item.outcome ?? '-';
+      const analysisText = item.exec?.analysis?.analysis_text ?? item.exec?.analysis_text ?? '-';
+      const symbol = cmd.symbol ?? res.symbol ?? '-';
+      const direction = cmd.direction ?? res.direction ?? '-';
+      const size = cmd.size ?? res.volume ?? '-';
+      const price = (cmd.price ?? res.price ?? res.open_price ?? '-') ;
+      tr.innerHTML = `<td>${time}</td><td>${symbol}</td><td>${direction}</td><td>${size}</td><td>${price}</td><td>${pnl === null ? '-' : (Number(pnl).toFixed(6))}</td><td>${outcome}</td><td>${escapeHtml(analysisText)}</td><td><pre style="white-space:pre-wrap;max-width:300px;">${escapeHtml(JSON.stringify(res))}</pre></td>`;
+      if (toTop && tblBody.firstChild) tblBody.insertBefore(tr, tblBody.firstChild); else tblBody.appendChild(tr);
+    }
+
+    function escapeHtml(s){ return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+
+    async function loadHistory() {
+      try {
+        const res = await fetch(svc.executions);
+        const j = await res.json();
+        if (!j.ok) { srvSpan.textContent = 'History failed'; return; }
+        tblBody.innerHTML = '';
+        (j.executions || []).forEach(it => addRow(it, false));
+        srvSpan.textContent = 'Connected (history loaded)';
+      } catch (e) {
+        srvSpan.textContent = 'History error';
+      }
+    }
+
+    // SSE connection
+    function startSSE() {
+      const es = new EventSource(svc.events);
+      es.onopen = () => { srvSpan.textContent = 'SSE open'; };
+      es.onerror = (err) => { srvSpan.textContent = 'SSE error'; console.error(err); };
+      es.onmessage = (ev) => {
+        try {
+          const obj = JSON.parse(ev.data);
+          // pretty-print generic logs as raw lines and append
+          evtDiv.appendChild(document.createTextNode(JSON.stringify(obj) + '\n'));
+          evtDiv.scrollTop = evtDiv.scrollHeight;
+          if (obj.type === 'exec') {
+            addRow(obj, true);
+          } else {
+            // try to parse exec lines from text logs: 'exec {...}'
+            if (obj.text && obj.text.includes('exec')) {
+              // attempt to extract JSON after 'exec '
+              const idx = obj.text.indexOf('exec');
+              const part = obj.text.substring(idx + 4).trim();
+              try {
+                const parsed = JSON.parse(part);
+                addRow({ ts: obj.ts, exec: { result: parsed }}, true);
+              } catch (e) {
+                // ignore parse errors
+              }
+            }
+          }
+        } catch (e) {
+          console.error('sse parse', e);
+        }
+      };
+    }
+
+    document.getElementById('refresh').addEventListener('click', loadHistory);
+    document.getElementById('clear').addEventListener('click', () => { tblBody.innerHTML = ''; });
+
+    // init
+    loadHistory();
+    startSSE();
+  </script>
+</body>
+</html>

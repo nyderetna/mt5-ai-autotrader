@@ -1,0 +1,7 @@
+fastapi>=0.95
+uvicorn[standard]>=0.20
+pydantic
+numpy
+python-dotenv
+# Optional: MetaTrader5 (Windows only). Keep commented if not installing in dev environment.
+# MetaTrader5
