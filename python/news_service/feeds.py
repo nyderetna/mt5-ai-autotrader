@@ -24,7 +24,55 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from urllib.parse import quote_plus
 
-import httpx
+# Prefer httpx if available; otherwise provide a minimal async-compatible fallback
+try:
+    import httpx
+except Exception:
+    import json
+    import urllib.request
+    from types import SimpleNamespace
+
+    class _SyncResp:
+        def __init__(self, status_code: int, text: str, url: str):
+            self.status_code = status_code
+            self.text = text
+            self._url = url
+
+        def raise_for_status(self) -> None:
+            if not (200 <= self.status_code < 300):
+                raise Exception(f"HTTP {self.status_code} for {self._url}")
+
+        def json(self):
+            return json.loads(self.text)
+
+    class _FallbackAsyncClient:
+        """A very small async-compatible client that uses urllib in a threadpool.
+        Only implements the methods used by this module (get, context manager)."""
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url: str, params: dict | None = None, timeout: float | None = None,
+                      follow_redirects: bool = False, headers: dict | None = None):
+            # build URL with params if provided
+            full_url = url
+            if params:
+                from urllib.parse import urlencode
+                full_url = f"{url}?{urlencode(params)}"
+
+            def _fetch():
+                req = urllib.request.Request(full_url, headers=headers or {})
+                with urllib.request.urlopen(req, timeout=(timeout or 10)) as resp:
+                    status = getattr(resp, "status", None) or getattr(resp, "getcode", lambda: 200)()
+                    body = resp.read().decode("utf-8", errors="replace")
+                    return status, body
+
+            status, body = await asyncio.to_thread(_fetch)
+            return _SyncResp(status, body, full_url)
+
+    httpx = SimpleNamespace(AsyncClient=_FallbackAsyncClient)
 
 # ---------------------------------------------------------------------------
 # RSS feed catalogue
