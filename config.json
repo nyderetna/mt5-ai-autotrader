@@ -2,6 +2,11 @@
   "marketPollMs": 5000,
   "aiServiceUrl": "http://localhost:8000",
   "mt5BridgeUrl": "http://localhost:8001",
+  "newsServiceUrl": "http://localhost:8002",
   "symbol": "EURUSD",
-  "maxPositionSize": 0.1
+  "watchSymbols": ["EURUSD", "GBPUSD", "USDJPY"],
+  "maxPositionSize": 0.1,
+  "newsPollMs": 900000,
+  "newsMaxAgeHours": 12,
+  "newsWeightInAI": 0.35
 }

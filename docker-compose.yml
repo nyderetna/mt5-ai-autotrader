@@ -1,19 +1,68 @@
 version: '3.8'
 services:
+  # ── News Intelligence Service (port 8002) ──────────────────
+  news-service:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - ./python:/app/python
+    command: >
+      sh -c "pip install -r /app/python/requirements.txt &&
+             uvicorn python.news_service.main:app --host 0.0.0.0 --port 8002"
+    ports:
+      - "8002:8002"
+    env_file:
+      - ./python/.env
+    environment:
+      # Set to 0 to skip FinBERT download (uses VADER instead; faster startup)
+      - NEWS_USE_FINBERT=${NEWS_USE_FINBERT:-1}
+      - NEWS_SYMBOLS=${NEWS_SYMBOLS:-EURUSD,GBPUSD,USDJPY}
+      - NEWSAPI_KEY=${NEWSAPI_KEY:-}
+
+  # ── AI / ML Service (port 8000) ────────────────────────────
   ai-service:
     image: python:3.11-slim
     working_dir: /app
     volumes:
       - ./python:/app/python
-    command: sh -c "pip install -r /app/requirements.txt && uvicorn python.ai_service.main:app --host 0.0.0.0 --port 8000"
+    command: >
+      sh -c "pip install -r /app/python/requirements.txt &&
+             uvicorn python.ai_service.main:app --host 0.0.0.0 --port 8000"
     ports:
-      - 8000:8000
+      - "8000:8000"
+    env_file:
+      - ./python/.env
+    environment:
+      - NEWS_SERVICE_URL=http://news-service:8002
+    depends_on:
+      - news-service
 
+  # ── MT5 Bridge (port 8001) ─────────────────────────────────
   mt5-bridge:
     image: python:3.11-slim
     working_dir: /app
     volumes:
       - ./python:/app/python
-    command: sh -c "pip install -r /app/requirements.txt && uvicorn python.mt5_bridge.main:app --host 0.0.0.0 --port 8001"
+    command: >
+      sh -c "pip install -r /app/python/requirements.txt &&
+             uvicorn python.mt5_bridge.main:app --host 0.0.0.0 --port 8001"
     ports:
-      - 8001:8001
+      - "8001:8001"
+    env_file:
+      - ./python/.env
+
+  # ── Bun Orchestrator (port 3000) ───────────────────────────
+  orchestrator:
+    image: oven/bun:1
+    working_dir: /app
+    volumes:
+      - .:/app
+    command: bun run bun-server/index.ts
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+    depends_on:
+      - ai-service
+      - mt5-bridge
+      - news-service

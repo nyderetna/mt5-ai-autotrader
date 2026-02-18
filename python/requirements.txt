@@ -1,7 +1,20 @@
-fastapi>=0.95
-uvicorn[standard]>=0.20
-pydantic
-numpy
-python-dotenv
-# Optional: MetaTrader5 (Windows only). Keep commented if not installing in dev environment.
+fastapi>=0.111
+uvicorn[standard]>=0.29
+pydantic>=2.0
+numpy>=1.26
+python-dotenv>=1.0
+httpx>=0.27           # async HTTP client (AI service → News service, etc.)
+
+# ── News Intelligence Service ────────────────────────────────
+# Async HTTP (already listed above via httpx)
+
+# ── NLP / Sentiment backends (install the ones you want) ─────
+# Option A — best accuracy: FinBERT via Hugging Face transformers
+#   Requires ~1.5 GB disk space; GPU speeds it up but CPU works fine.
+transformers>=4.40     # HuggingFace Transformers (FinBERT)
+torch>=2.2             # PyTorch CPU  (use torch+cpu wheel for smaller install)
+# Option B — lightweight rule-based (no model download needed)
+vaderSentiment>=3.3.2
+
+# ── Optional: MetaTrader5 (Windows only) ────────────────────
 # MetaTrader5

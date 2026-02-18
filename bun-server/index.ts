@@ -1,7 +1,8 @@
-// Minimal Bun.js orchestrator for mt5-ai-autotrader
+// Bun.js orchestrator for mt5-ai-autotrader
 // Responsibilities:
 // - Manage trading loop (poll MT5 Bridge for prices, call AI service, send execute commands)
-// - Expose HTTP management API: /start, /stop, /health, /override
+// - Periodically fetch news sentiment from the News Intelligence Service
+// - Expose HTTP management API: /start, /stop, /health, /override, /news/sentiment
 // - Expose Server-Sent Events (SSE) at /events for realtime logs
 
 // Provide a minimal declaration for the Bun global so TypeScript/linters
@@ -10,14 +11,17 @@ declare const Bun: any;
 
 export {};
 
-// use dynamic JSON import instead of Node 'fs' to load config
-
 type Config = {
   marketPollMs: number;
   aiServiceUrl: string;
   mt5BridgeUrl: string;
+  newsServiceUrl: string;
   symbol: string;
+  watchSymbols: string[];
   maxPositionSize: number;
+  newsPollMs: number;
+  newsMaxAgeHours: number;
+  newsWeightInAI: number;
 };
 
 // Load configuration via JSON module import which works in Bun/ESM environments
@@ -39,6 +43,7 @@ try {
 
 let running = false;
 let loopTimer: any = null;
+let newsTimer: any = null;
 const clients: Set<any> = new Set(); // SSE clients
 // keep recent executions in-memory for UI/history
 const lastExecutions: any[] = [];
@@ -47,10 +52,12 @@ const MAX_EXEC_HISTORY = 200;
 let totalTrades = 0;
 let winCount = 0;
 let lossCount = 0;
-let cumulativePnl = 0; // sum of estimated pct * size (informational only)
+let cumulativePnl = 0;
 // track open trades by ticket so we can attribute closed reports
 const trackedOpenTrades: Map<string, any> = new Map();
 const processedClosedTickets: Set<string> = new Set();
+// latest news sentiment per symbol
+const newsSentimentCache: Map<string, any> = new Map();
 
 function log(...args: any[]) {
   const line = `[${new Date().toISOString()}] ${args.join(' ')}\n`;
@@ -73,6 +80,40 @@ function broadcastExec(exec: any) {
       res.write(`data: ${JSON.stringify(payload)}\n\n`);
     } catch (e) {
       // ignore
+    }
+  }
+}
+
+function broadcastNews(sentiment: any) {
+  const payload = { type: 'news', ts: Date.now(), sentiment };
+  for (const res of clients) {
+    try {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    } catch (e) { /* ignore */ }
+  }
+}
+
+async function fetchNewsSentiment(symbol: string): Promise<any | null> {
+  try {
+    const url = `${config.newsServiceUrl}/news/sentiment?symbol=${encodeURIComponent(symbol)}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const j = await res.json();
+    if (j.ok && j.sentiment) return j.sentiment;
+  } catch (e) {
+    log('news-poll', `sentiment fetch failed for ${symbol}: ${String(e)}`);
+  }
+  return null;
+}
+
+async function pollNewsSentiment() {
+  const symbols = config.watchSymbols?.length ? config.watchSymbols : [config.symbol];
+  for (const sym of symbols) {
+    const sentiment = await fetchNewsSentiment(sym);
+    if (sentiment) {
+      newsSentimentCache.set(sym.toUpperCase(), { ...sentiment, fetchedAt: Date.now() });
+      log('news', `${sym} sentiment: ${sentiment.label} score=${sentiment.score} (${sentiment.item_count} items)`);
+      broadcastNews({ symbol: sym, ...sentiment });
     }
   }
 }
@@ -181,6 +222,10 @@ function startLoop() {
   running = true;
   log('starting trading loop');
   loopTimer = setInterval(() => tradingLoopOnce(), config.marketPollMs);
+  // start news polling loop (default every 15 min)
+  const newsInterval = config.newsPollMs ?? 900_000;
+  pollNewsSentiment(); // immediate first fetch
+  newsTimer = setInterval(() => pollNewsSentiment(), newsInterval);
   return true;
 }
 
@@ -188,6 +233,7 @@ function stopLoop() {
   if (!running) return false;
   running = false;
   if (loopTimer) clearInterval(loopTimer);
+  if (newsTimer) clearInterval(newsTimer);
   log('stopped trading loop');
   return true;
 }
@@ -208,7 +254,7 @@ async function handleRequest(req: Request) {
     }
 
     if (url.pathname === '/health' && req.method === 'GET') {
-      return new Response(JSON.stringify({ running, ts: Date.now() }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ running, ts: Date.now(), newsSymbols: [...newsSentimentCache.keys()] }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
 
     if (url.pathname === '/override' && req.method === 'POST') {
@@ -229,7 +275,38 @@ async function handleRequest(req: Request) {
 
     if (url.pathname === '/stats' && req.method === 'GET') {
       const winrate = totalTrades > 0 ? (winCount / totalTrades) : 0;
-      return new Response(JSON.stringify({ ok: true, totalTrades, winCount, lossCount, winrate, cumulativePnl }), { status: 200, headers: { 'content-type': 'application/json' } });
+      const sentiment: Record<string, any> = {};
+      newsSentimentCache.forEach((v, k) => { sentiment[k] = v; });
+      return new Response(JSON.stringify({ ok: true, totalTrades, winCount, lossCount, winrate, cumulativePnl, sentiment }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+
+    // proxy news sentiment from news service (cached in orchestrator + real-time)
+    if (url.pathname === '/news/sentiment' && req.method === 'GET') {
+      const sym = (url.searchParams.get('symbol') || config.symbol).toUpperCase();
+      // return orchestrator-cached sentiment if available
+      if (newsSentimentCache.has(sym)) {
+        return new Response(JSON.stringify({ ok: true, cached: true, sentiment: newsSentimentCache.get(sym) }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      // fallback: proxy to news service
+      try {
+        const nsRes = await fetch(`${config.newsServiceUrl}/news/sentiment?symbol=${encodeURIComponent(sym)}`);
+        const nsJson = await nsRes.json();
+        if (nsJson.sentiment) newsSentimentCache.set(sym, { ...nsJson.sentiment, fetchedAt: Date.now() });
+        return new Response(JSON.stringify(nsJson), { status: nsRes.status, headers: { 'content-type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ ok: false, error: String(e) }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
+    }
+
+    // proxy news latest headlines from news service
+    if (url.pathname === '/news/latest' && req.method === 'GET') {
+      try {
+        const nsRes = await fetch(`${config.newsServiceUrl}/news/latest?${url.searchParams.toString()}`);
+        const nsJson = await nsRes.json();
+        return new Response(JSON.stringify(nsJson), { status: nsRes.status, headers: { 'content-type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ ok: false, error: String(e) }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
     }
 
     // serve simple UI

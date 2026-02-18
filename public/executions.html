@@ -2,121 +2,279 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>mt5-ai-autotrader — Executed Trades</title>
+  <title>mt5-ai-autotrader — Dashboard</title>
   <style>
-    body { font-family: Arial, Helvetica, sans-serif; margin: 18px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-    th, td { padding: 8px 6px; border: 1px solid #ddd; text-align: left; font-size: 13px; }
-    th { background: #f4f4f4; }
-    .small { font-size: 12px; color: #666; }
-    .status { margin-bottom: 8px; }
-    #events { max-height: 220px; overflow: auto; background:#fff; border:1px solid #eee; padding:8px; }
+    *{box-sizing:border-box}
+    body{font-family:Arial,Helvetica,sans-serif;margin:0;padding:12px 18px;background:#f7f8fa;color:#222}
+    h2{margin:0 0 10px}
+    .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:14px}
+    .card{background:#fff;border:1px solid #dde;border-radius:8px;padding:12px 16px}
+    .card h3{margin:0 0 8px;font-size:14px;text-transform:uppercase;letter-spacing:.5px;color:#556}
+    .stat{font-size:28px;font-weight:bold;margin:0}
+    .sub{font-size:12px;color:#888;margin-top:2px}
+    table{width:100%;border-collapse:collapse;margin-top:8px;background:#fff;border-radius:8px;overflow:hidden;border:1px solid #dde}
+    th,td{padding:7px 8px;border-bottom:1px solid #eee;text-align:left;font-size:12px}
+    th{background:#f0f1f5;font-size:11px;text-transform:uppercase;color:#556}
+    tr:last-child td{border-bottom:none}
+    .badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600}
+    .bullish{background:#e6f9f0;color:#1a7a4a}.bearish{background:#fde8e8;color:#b71c1c}.neutral{background:#eff0f5;color:#556}
+    .buy{background:#e6f9f0;color:#1a7a4a}.sell{background:#fde8e8;color:#b71c1c}
+    .status-bar{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:13px}
+    .dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:#bbb}
+    .dot.ok{background:#30d158}.dot.err{background:#ff453a}
+    .tbl-wrap{max-height:340px;overflow-y:auto}
+    .news-section{margin-bottom:14px}
+    .news-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:8px}
+    .news-card{background:#fff;border:1px solid #dde;border-radius:8px;padding:10px 12px;font-size:12px}
+    .news-card .sym{font-weight:700;font-size:13px;margin-bottom:4px}
+    .news-card .score-bar{height:6px;border-radius:3px;background:#eee;margin:4px 0;overflow:hidden}
+    .news-card .score-fill{height:100%;border-radius:3px;transition:width .4s}
+    .news-card .headlines{margin-top:6px;color:#556;font-size:11px;line-height:1.5}
+    .btn{padding:5px 12px;background:#0071e3;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;margin-right:4px}
+    .btn:hover{background:#005bbf}
+    #events{max-height:180px;overflow:auto;background:#fff;border:1px solid #dde;border-radius:6px;padding:8px;font-size:11px;font-family:monospace;color:#445}
+    .section-title{font-size:14px;font-weight:700;margin:10px 0 4px;text-transform:uppercase;letter-spacing:.5px;color:#556}
+    @media(max-width:700px){.grid{grid-template-columns:1fr 1fr}}
   </style>
 </head>
 <body>
-  <h2>Executed Trades — mt5-ai-autotrader</h2>
-  <div class="status">
-    <span id="srv">Connecting...</span> · <span class="small">SSE /events · History /executions</span>
+  <h2>mt5-ai-autotrader — Dashboard</h2>
+
+  <div class="status-bar">
+    <span class="dot" id="dot"></span>
+    <span id="srv">Connecting…</span>
+    <span style="color:#888">·</span>
+    <span id="running-badge" class="badge neutral">stopped</span>
+    <span style="flex:1"></span>
+    <button class="btn" id="refresh">↻ Refresh</button>
+    <button class="btn" id="start-btn" style="background:#30d158">▶ Start</button>
+    <button class="btn" id="stop-btn" style="background:#ff453a">■ Stop</button>
   </div>
 
-  <div>
-    <button id="refresh">Refresh history</button>
-    <button id="clear">Clear table</button>
+  <!-- Stats Cards -->
+  <div class="grid" id="stats-grid">
+    <div class="card"><h3>Total Trades</h3><p class="stat" id="st-total">—</p><p class="sub">since last start</p></div>
+    <div class="card"><h3>Win Rate</h3><p class="stat" id="st-wr">—</p><p class="sub" id="st-wl">wins / losses</p></div>
+    <div class="card"><h3>Cumulative PnL</h3><p class="stat" id="st-pnl">—</p><p class="sub">estimated (lots × pct)</p></div>
   </div>
 
-  <table id="tbl">
-    <thead>
-      <tr>
-        <th>Time</th><th>Symbol</th><th>Direction</th><th>Size</th><th>Price</th><th>PnL est</th><th>Outcome</th><th>Analysis</th><th>Result</th>
-      </tr>
-    </thead>
-    <tbody></tbody>
-  </table>
+  <!-- News Sentiment -->
+  <div class="news-section">
+    <div class="section-title">📰 News &amp; Economic Sentiment</div>
+    <div class="news-cards" id="news-cards">
+      <div style="color:#888;font-size:12px">Loading sentiment…</div>
+    </div>
+  </div>
 
-  <h3>Raw events</h3>
-  <div id="events" class="small"></div>
+  <!-- Executions table -->
+  <div class="section-title">Executed Trades</div>
+  <div style="margin-bottom:6px">
+    <button class="btn" id="clear">Clear table</button>
+  </div>
+  <div class="tbl-wrap">
+    <table id="tbl">
+      <thead>
+        <tr>
+          <th>Time</th><th>Symbol</th><th>Dir</th><th>Size</th><th>Price</th>
+          <th>News</th><th>PnL est</th><th>Confidence</th><th>Analysis</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="section-title" style="margin-top:12px">Raw Event Log</div>
+  <div id="events"></div>
 
   <script>
-    const svc = {
-      executions: '/executions',
-      events: '/events'
-    };
-
+    const svc = { executions: '/executions', events: '/events', stats: '/stats', news: '/news/sentiment', newsLatest: '/news/latest' };
     const tblBody = document.querySelector('#tbl tbody');
-    const evtDiv = document.getElementById('events');
+    const evtDiv  = document.getElementById('events');
     const srvSpan = document.getElementById('srv');
+    const dot     = document.getElementById('dot');
 
-    function addRow(item, toTop = true) {
-      const tr = document.createElement('tr');
-      const d = new Date(item.ts || Date.now());
-      const time = d.toLocaleString();
-      const cmd = item.exec?.cmd ?? item.cmd ?? {};
-      const res = item.exec?.result ?? item.result ?? item.exec ?? {};
-      const pnl = (item.exec && (item.exec.pnl_est ?? item.exec.pnl_est)) ?? null;
-      const outcome = item.exec?.outcome ?? item.outcome ?? '-';
-      const analysisText = item.exec?.analysis?.analysis_text ?? item.exec?.analysis_text ?? '-';
-      const symbol = cmd.symbol ?? res.symbol ?? '-';
-      const direction = cmd.direction ?? res.direction ?? '-';
-      const size = cmd.size ?? res.volume ?? '-';
-      const price = (cmd.price ?? res.price ?? res.open_price ?? '-') ;
-      tr.innerHTML = `<td>${time}</td><td>${symbol}</td><td>${direction}</td><td>${size}</td><td>${price}</td><td>${pnl === null ? '-' : (Number(pnl).toFixed(6))}</td><td>${outcome}</td><td>${escapeHtml(analysisText)}</td><td><pre style="white-space:pre-wrap;max-width:300px;">${escapeHtml(JSON.stringify(res))}</pre></td>`;
-      if (toTop && tblBody.firstChild) tblBody.insertBefore(tr, tblBody.firstChild); else tblBody.appendChild(tr);
+    function esc(s){ return String(s||'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
+
+    function sentimentBadge(label) {
+      const l = (label||'neutral').toLowerCase();
+      return `<span class="badge ${l}">${l}</span>`;
     }
 
-    function escapeHtml(s){ return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }
-
-    async function loadHistory() {
+    // ── Stats ──────────────────────────────────────────────────
+    async function loadStats() {
       try {
-        const res = await fetch(svc.executions);
-        const j = await res.json();
-        if (!j.ok) { srvSpan.textContent = 'History failed'; return; }
-        tblBody.innerHTML = '';
-        (j.executions || []).forEach(it => addRow(it, false));
-        srvSpan.textContent = 'Connected (history loaded)';
-      } catch (e) {
-        srvSpan.textContent = 'History error';
+        const j = await fetch(svc.stats).then(r=>r.json());
+        document.getElementById('st-total').textContent = j.totalTrades ?? '0';
+        const wr = j.winrate != null ? (j.winrate*100).toFixed(1)+'%' : '—';
+        document.getElementById('st-wr').textContent = wr;
+        document.getElementById('st-wl').textContent = `${j.winCount??0} wins / ${j.lossCount??0} losses`;
+        const pnl = j.cumulativePnl ?? 0;
+        const pnlEl = document.getElementById('st-pnl');
+        pnlEl.textContent = (pnl>=0?'+':'')+Number(pnl).toFixed(4);
+        pnlEl.style.color = pnl >= 0 ? '#1a7a4a' : '#b71c1c';
+
+        // News from stats
+        if (j.sentiment && Object.keys(j.sentiment).length) {
+          renderNewsCards(j.sentiment);
+        }
+
+        // Running badge
+        const rb = document.getElementById('running-badge');
+        const isRunning = j.running ?? false; // stats may not carry this, fallback below
+        // will be updated from health below
+      } catch(e) {}
+    }
+
+    async function loadHealth() {
+      try {
+        const j = await fetch('/health').then(r=>r.json());
+        const rb = document.getElementById('running-badge');
+        if(j.running){ rb.textContent='running'; rb.className='badge bullish'; }
+        else { rb.textContent='stopped'; rb.className='badge neutral'; }
+      } catch(e) {}
+    }
+
+    // ── News Sentiment ─────────────────────────────────────────
+    function renderNewsCards(sentimentMap) {
+      const container = document.getElementById('news-cards');
+      if (!sentimentMap || !Object.keys(sentimentMap).length) {
+        container.innerHTML = '<div style="color:#888;font-size:12px">No sentiment data yet — start the trading loop or check the News service.</div>';
+        return;
+      }
+      container.innerHTML = '';
+      for (const [sym, s] of Object.entries(sentimentMap)) {
+        const score  = Number(s.score || 0);
+        const label  = (s.label || 'neutral').toLowerCase();
+        const conf   = Number(s.confidence || 0);
+        const count  = s.item_count || 0;
+        const heads  = (s.top_headlines || []).slice(0,3);
+        const fillPct = Math.min(100, Math.abs(score) * 100);
+        const fillColor = label === 'bullish' ? '#30d158' : label === 'bearish' ? '#ff453a' : '#aeaeb2';
+        const headsHtml = heads.length ? heads.map(h=>`<div>• ${esc(h.slice(0,90))}</div>`).join('') : '<div style="color:#bbb">No headlines</div>';
+        const fetchedAt = s.fetchedAt ? new Date(s.fetchedAt).toLocaleTimeString() : '';
+        container.innerHTML += `
+          <div class="news-card">
+            <div class="sym">${esc(sym)} ${sentimentBadge(label)}</div>
+            <div style="font-size:11px;color:#888">Score: <b>${score>=0?'+':''}${score.toFixed(3)}</b> · Confidence: ${(conf*100).toFixed(0)}% · Items: ${count}${fetchedAt?' · '+fetchedAt:''}</div>
+            <div class="score-bar"><div class="score-fill" style="width:${fillPct}%;background:${fillColor}"></div></div>
+            <div class="headlines">${headsHtml}</div>
+          </div>`;
       }
     }
 
-    // SSE connection
+    async function loadNewsSentiment() {
+      try {
+        // fetch all watched symbols (read from stats)
+        const stats = await fetch(svc.stats).then(r=>r.json());
+        if (stats.sentiment && Object.keys(stats.sentiment).length) {
+          renderNewsCards(stats.sentiment);
+          return;
+        }
+        // fallback: fetch default symbol
+        const j = await fetch(svc.news).then(r=>r.json());
+        if (j.sentiment) renderNewsCards({ [j.sentiment.symbol || 'EURUSD']: j.sentiment });
+      } catch(e) {
+        document.getElementById('news-cards').innerHTML = '<div style="color:#888;font-size:12px">News service not reachable. Start the news service on port 8002.</div>';
+      }
+    }
+
+    // ── Executions table ───────────────────────────────────────
+    function addRow(item, toTop = true) {
+      const tr  = document.createElement('tr');
+      const d   = new Date(item.ts || Date.now());
+      const cmd = item.exec?.cmd ?? item.cmd ?? {};
+      const res = item.exec?.result ?? item.result ?? item.exec ?? {};
+      const ana = item.exec?.analysis ?? item.analysis ?? {};
+      const newsLabel = item.exec?.analysis?.news_label ?? ana.news_label ?? null;
+      const pnl = item.exec?.pnl_est ?? null;
+      const conf = item.exec?.analysis?.confidence ?? ana.confidence ?? item.exec?.confidence ?? null;
+      const analysisText = item.exec?.analysis?.analysis_text ?? ana.analysis_text ?? item.exec?.analysis_text ?? '-';
+      const symbol    = cmd.symbol ?? res.symbol ?? '-';
+      const direction = cmd.direction ?? res.direction ?? '-';
+      const size      = cmd.size ?? res.volume ?? '-';
+      const price     = cmd.price ?? res.price ?? res.open_price ?? '-';
+      tr.innerHTML = `
+        <td>${d.toLocaleTimeString()}</td>
+        <td>${esc(symbol)}</td>
+        <td><span class="badge ${direction==='buy'?'buy':direction==='sell'?'sell':''}">${esc(direction)}</span></td>
+        <td>${esc(size)}</td>
+        <td>${esc(price)}</td>
+        <td>${newsLabel ? sentimentBadge(newsLabel) : '-'}</td>
+        <td style="color:${pnl>=0?'#1a7a4a':'#b71c1c'}">${pnl===null?'-':(pnl>=0?'+':'')+Number(pnl).toFixed(4)}</td>
+        <td>${conf !== null ? (Number(conf)*100).toFixed(0)+'%' : '-'}</td>
+        <td style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(analysisText)}">${esc(analysisText.slice(0,120))}</td>`;
+      if (toTop && tblBody.firstChild) tblBody.insertBefore(tr, tblBody.firstChild);
+      else tblBody.appendChild(tr);
+    }
+
+    async function loadHistory() {
+      try {
+        const j = await fetch(svc.executions).then(r=>r.json());
+        if (!j.ok) { srvSpan.textContent = 'History failed'; return; }
+        tblBody.innerHTML = '';
+        (j.executions||[]).forEach(it=>addRow(it,false));
+        srvSpan.textContent = 'Connected (history loaded)';
+        dot.className = 'dot ok';
+      } catch(e) { srvSpan.textContent = 'History error'; dot.className='dot err'; }
+    }
+
+    // ── SSE ────────────────────────────────────────────────────
     function startSSE() {
       const es = new EventSource(svc.events);
-      es.onopen = () => { srvSpan.textContent = 'SSE open'; };
-      es.onerror = (err) => { srvSpan.textContent = 'SSE error'; console.error(err); };
+      es.onopen = () => { srvSpan.textContent = 'SSE open'; dot.className='dot ok'; };
+      es.onerror = () => { srvSpan.textContent = 'SSE error'; dot.className='dot err'; };
       es.onmessage = (ev) => {
         try {
           const obj = JSON.parse(ev.data);
-          // pretty-print generic logs as raw lines and append
-          evtDiv.appendChild(document.createTextNode(JSON.stringify(obj) + '\n'));
+          // append raw log
+          const line = document.createTextNode(JSON.stringify(obj)+'\n');
+          evtDiv.appendChild(line);
           evtDiv.scrollTop = evtDiv.scrollHeight;
+          if (evtDiv.childNodes.length > 300) evtDiv.removeChild(evtDiv.firstChild);
+
           if (obj.type === 'exec') {
             addRow(obj, true);
-          } else {
-            // try to parse exec lines from text logs: 'exec {...}'
-            if (obj.text && obj.text.includes('exec')) {
-              // attempt to extract JSON after 'exec '
-              const idx = obj.text.indexOf('exec');
-              const part = obj.text.substring(idx + 4).trim();
-              try {
-                const parsed = JSON.parse(part);
-                addRow({ ts: obj.ts, exec: { result: parsed }}, true);
-              } catch (e) {
-                // ignore parse errors
-              }
+            loadStats();
+          } else if (obj.type === 'news') {
+            // live news sentiment update
+            const sym = obj.sentiment?.symbol?.toUpperCase();
+            if (sym) {
+              const cur = {};
+              // get existing cards map
+              fetch(svc.stats).then(r=>r.json()).then(s=>{
+                const m = s.sentiment || {};
+                m[sym] = { ...obj.sentiment, fetchedAt: obj.ts };
+                renderNewsCards(m);
+              }).catch(()=>{
+                renderNewsCards({ [sym]: { ...obj.sentiment, fetchedAt: obj.ts } });
+              });
             }
           }
-        } catch (e) {
-          console.error('sse parse', e);
-        }
+        } catch(e) { console.error('sse parse', e); }
       };
     }
 
-    document.getElementById('refresh').addEventListener('click', loadHistory);
+    // ── Control buttons ────────────────────────────────────────
+    document.getElementById('start-btn').addEventListener('click', async () => {
+      await fetch('/start', {method:'POST'});
+      loadHealth();
+    });
+    document.getElementById('stop-btn').addEventListener('click', async () => {
+      await fetch('/stop', {method:'POST'});
+      loadHealth();
+    });
+    document.getElementById('refresh').addEventListener('click', () => { loadHistory(); loadStats(); loadHealth(); loadNewsSentiment(); });
     document.getElementById('clear').addEventListener('click', () => { tblBody.innerHTML = ''; });
 
     // init
     loadHistory();
+    loadStats();
+    loadHealth();
+    loadNewsSentiment();
     startSSE();
+
+    // auto-refresh stats every 30s
+    setInterval(()=>{ loadStats(); loadHealth(); }, 30_000);
   </script>
 </body>
 </html>
